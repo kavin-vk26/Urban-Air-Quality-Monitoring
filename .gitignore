@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environment
+venv/
+env/
+.env/
+.venv/
+
+# Model & dataset (large binary/generated files)
+models/air_quality_model.pkl
+air_quality_data.csv
+
+# Database
+database/
+*.db
+
+# Secrets — NEVER commit credentials
+config.py
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.user
+
+# OS
+.DS_Store
+Thumbs.db
