@@ -1,4 +1,9 @@
-import os, pickle, time, random, threading, urllib.request, urllib.parse, json
+import os, pickle, time, threading, urllib.request, urllib.parse, json
+import board, busio
+import adafruit_dht
+import adafruit_ads1x15.ads1115 as ADS
+from adafruit_ads1x15.analog_in import AnalogIn
+import pandas as pd
 from datetime import datetime
 from collections import deque
 
@@ -6,24 +11,33 @@ from sms_alert import broadcast_reading, send_email_alert, reply_to_user, \
                       add_subscriber, remove_subscriber, _telegram_send
 from config import SENSOR_READ_INTERVAL, TELEGRAM_BOT_TOKEN
 
-MODEL_PATH     = os.path.join(os.path.dirname(__file__), 'models', 'air_quality_model.pkl')
-model          = pickle.load(open(MODEL_PATH, 'rb'))
-LABELS         = {0: 'Good', 1: 'Moderate', 2: 'Poor'}
+# ── Sensor setup ──────────────────────────────────────────────────────────
+_dht    = adafruit_dht.DHT11(board.D4)          # DHT11 on GPIO4
+_i2c    = busio.I2C(board.SCL, board.SDA)
+_ads    = ADS.ADS1115(_i2c)                      # ADS1115 via I2C
+_mq135  = AnalogIn(_ads, ADS.P0)                 # MQ135 on ADS1115 A0
 
-_latest        = {}
-_lock          = threading.Lock()
-_history       = deque(maxlen=20)
-_poor_streak   = 0
-POOR_THRESHOLD = 2   # send email after this many consecutive Poor readings
+MODEL_PATH   = os.path.join(os.path.dirname(__file__), 'models', 'air_quality_model.pkl')
+model        = pickle.load(open(MODEL_PATH, 'rb'))
+LABELS       = {0: 'Good', 1: 'Moderate', 2: 'Poor'}
+FEATURES     = ['Temperature', 'Humidity', 'MQ135_Voltage', 'MQ135_Value']
+
+_latest      = {}
+_lock        = threading.Lock()
+_history     = deque(maxlen=20)
+_poor_streak = 0
+POOR_THRESHOLD = 2
 
 
 def read_sensors():
-    """Simulated data — replace with real sensors on Raspberry Pi."""
-    voltage  = round(random.uniform(0.6, 3.3), 3)
-    raw      = int(voltage * 8000)
-    temp     = round(random.uniform(20, 40), 1)
-    humidity = round(random.uniform(40, 90), 1)
-    return temp, humidity, voltage, raw
+    """Read real sensor data from DHT11 and MQ135 via ADS1115."""
+    temp     = _dht.temperature
+    humidity = _dht.humidity
+    voltage  = round(_mq135.voltage, 3)
+    raw      = _mq135.value
+    if temp is None or humidity is None:
+        raise ValueError("DHT11 returned None — retrying next cycle")
+    return round(temp, 1), round(humidity, 1), voltage, raw
 
 
 # ── Bot command handlers ──────────────────────────────────────────────────
@@ -160,7 +174,7 @@ def main():
     global _poor_streak
 
     print("=" * 45)
-    print("  Air Quality Monitor — Final")
+    print("  Air Quality Monitor — IoT")
     print(f"  Email  : after {POOR_THRESHOLD} consecutive Poor readings")
     print("  Telegram: every reading broadcast")
     print("  Bot    : /status /subscribe /history /stats /graph")
@@ -172,8 +186,8 @@ def main():
     while True:
         try:
             temp, humidity, voltage, raw = read_sensors()
-            pred      = model.predict([[temp, humidity, voltage, raw]])[0]
-            quality   = LABELS[pred]
+            features  = pd.DataFrame([[temp, humidity, voltage, raw]], columns=FEATURES)
+            quality   = LABELS[model.predict(features)[0]]
             timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
             if quality == 'Poor':
@@ -196,7 +210,7 @@ def main():
                 _history.append(reading)
 
         except Exception as e:
-            print(f"Error: {e}")
+            print(f"  [SENSOR] Error: {e}")
 
         time.sleep(SENSOR_READ_INTERVAL)
 
